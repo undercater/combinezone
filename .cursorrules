@@ -1,0 +1,406 @@
+# Combinezone - Cursor Rules
+
+## Project Overview
+
+Combinezone is an iOS app built with SwiftUI that enables users to find similar products by taking photos. The MVP focuses on sneaker detection using Google Cloud Vision API.
+
+**Tech Stack:**
+- Frontend: SwiftUI (iOS)
+- Backend: Supabase (Edge Functions, PostgreSQL, Storage)
+- APIs: Google Cloud Vision API (Web Detection + Object Detection)
+- Auth: Apple DeviceCheck, Apple Sign In
+- Payments: Apple StoreKit IAP
+
+**Core User Flow:**
+Camera → Crop → API Search → Results Grid → Product Detail
+
+## Code Organization
+
+### Project Structure
+```
+combinezone/
+├── Models/          # Data models (User, SearchJob, Product, Credit)
+├── Views/           # SwiftUI views organized by feature
+│   ├── Camera/
+│   ├── Search/
+│   └── Profile/
+├── Services/        # Business logic (APIService, AuthService, IAPService)
+├── Utils/           # Extensions, Colors, Helpers
+└── combinezoneApp.swift
+```
+
+### File Naming
+- Use PascalCase for files: `CameraView.swift`, `APIService.swift`
+- Match file name to primary type/class name
+- Group related files in folders (Views by feature, Services together)
+
+## SwiftUI Best Practices
+
+### View Structure
+- Keep views small and focused (<200 lines)
+- Extract reusable components into separate files
+- Use `@StateObject` for view models, `@ObservedObject` for passed dependencies
+- Prefer `@State` for local UI state, `@Binding` for parent-child communication
+
+### State Management
+- Use `ObservableObject` for view models that manage business logic
+- Keep views as thin as possible - delegate logic to view models
+- Use `@Published` properties for reactive updates
+- Handle async operations with `async/await`, not completion handlers
+
+### Performance
+- Compress images before upload (0.8 JPEG quality, max 2048x2048)
+- Process image compression on background queue
+- Update UI only on main queue
+- Cache search results locally (clear after 7 days)
+- Use lazy loading for large lists (LazyVStack, LazyHStack)
+
+## API Integration
+
+### APIService Pattern
+- Use singleton pattern: `APIService.shared`
+- Always include idempotency key in headers: `Idempotency-Key: UUID().uuidString`
+- Handle specific error codes:
+  - `402`: Insufficient credits → Show credits purchase screen
+  - `200`: Success → Decode response
+  - Other: Show user-friendly error message
+- Use async/await, not URLSession completion handlers
+- Set timeout to 10 seconds for search requests
+
+### Request Format
+```swift
+// Always include these headers:
+- Authorization: Bearer {apiKey}
+- Idempotency-Key: {UUID}
+- Content-Type: application/json
+
+// Image upload: Convert to base64
+let imageData = image.jpegData(compressionQuality: 0.8)
+let base64Image = imageData.base64EncodedString()
+```
+
+### Error Handling
+- Create custom error types: `APIError`, `IAPError`, `CameraError`
+- Show user-friendly messages, log technical details
+- Handle network errors gracefully with retry option
+- Validate image before upload (size, format)
+
+## Color System
+
+### App Colors (Pinterest Palette)
+Use `AppColors` enum for all colors - never hardcode hex values:
+
+```swift
+// Primary
+AppColors.primaryRed        // #E60023 - Main CTA buttons
+AppColors.cherryRed         // #C41E3A - Price text
+AppColors.butterYellow      // #F4D03F - Warnings, badges
+AppColors.auraIndigo        // #4B0082 - Credits badge, secondary actions
+AppColors.dillGreen         // #7CB342 - Success, similarity badges
+AppColors.alpineOat         // #E8DCC8 - Background accents
+
+// UI System
+AppColors.background        // #FFFFFF
+AppColors.backgroundSecondary // #F7F7F7
+AppColors.textPrimary       // #211922
+AppColors.textSecondary     // #5F5F5F
+AppColors.border            // #EFEFEF
+```
+
+### Usage Rules
+- Primary actions: `primaryRed`
+- Destructive actions: `error` (same as primaryRed)
+- Success states: `dillGreen`
+- Secondary actions: `auraIndigo` or `textSecondary`
+- Backgrounds: `background` or `backgroundSecondary`
+
+## UI/UX Guidelines
+
+### Screen Flow
+1. Splash → DeviceCheck → Welcome (new users) or Camera
+2. Camera → Capture → Confirm & Edit → Loading → Results
+3. Results → Product Detail (bottom sheet)
+4. Profile → History, Credits, Settings
+
+### Button Styles
+- Primary CTA: Full-width, 48px min height, `primaryRed` background
+- Secondary: Outline style, `textSecondary` border
+- Destructive: `error` color, outline style
+- Minimum tap target: 44x44 points
+
+### Navigation
+- Use `NavigationStack` (iOS 16+) or `NavigationView`
+- Push transitions: `easeInOut(duration: 0.25)`
+- Sheet transitions: `interactiveSpring()` for bottom sheets
+- Always provide back button or swipe gesture
+
+### Loading States
+- Show progress indicator during API calls (1-3 seconds)
+- Display helpful messages: "Searching products...", "Checking 1000+ sources"
+- Use overlay with semi-transparent background
+- Never block UI without feedback
+
+### Empty States
+- Show icon, title, description, and action button
+- Use `textSecondary` for icons and descriptions
+- Provide clear next steps: "Search Again", "Try Different Photo"
+
+## Camera Integration
+
+### Permissions
+- Request camera permission before showing camera view
+- Provide fallback to gallery picker if permission denied
+- Show permission explanation screen with "Allow" and "Not Now" options
+- Link to Settings app if permission denied
+
+### Image Capture
+- Use `AVFoundation` for camera capture
+- Support both camera and gallery picker
+- Crop image before upload (user can adjust)
+- Validate image quality before proceeding
+
+## Credit System & IAP
+
+### Credit Management
+- Display credit count prominently (top-right badge)
+- Check credits before search (show purchase screen if < 1)
+- Update credit count after successful search
+- Show credit warning when credits < 3
+
+### StoreKit Integration
+- Use StoreKit 2 with async/await
+- Product IDs: `com.combinezone.credits_10`, `com.combinezone.credits_50`, `com.combinezone.credits_100`
+- Always verify transactions server-side
+- Call `/update-credits` endpoint after successful purchase
+- Provide "Restore Purchases" option
+- Handle pending transactions gracefully
+
+### IAP Error Handling
+- `userCancelled`: Don't show error, just dismiss
+- `pending`: Show "Purchase pending" message
+- `unverified`: Show error, don't grant credits
+- Network errors: Retry option
+
+## Data Models
+
+### Core Models
+- `User`: id, email, credits, created_at
+- `SearchJob`: id, user_id, image_url, category, status, created_at
+- `Product`: id, job_id, image_url, price, source_url, similarity_score, title
+- `Credit`: id, user_id, amount, source (free/purchase), transaction_id
+
+### Model Rules
+- Use `Codable` for API responses
+- Use `Identifiable` for SwiftUI lists
+- Include timestamps for sorting/filtering
+- Validate required fields before saving
+
+## Testing
+
+### Unit Tests
+- Test API service methods with mock responses
+- Test image compression and validation
+- Test credit deduction logic
+- Test error handling paths
+
+### UI Tests
+- Test camera flow (with permission granted)
+- Test search flow end-to-end
+- Test IAP flow (use sandbox account)
+- Test error states and empty states
+
+### Test Data
+- Use mock data for development
+- Create test images in Assets for UI testing
+- Use sandbox IAP products for testing
+
+## Error Handling Strategy
+
+### Error Types
+Create specific error types for each domain:
+```swift
+enum APIError: Error {
+    case invalidImage
+    case insufficientCredits
+    case serverError(String)
+    case networkError
+    case invalidResponse
+}
+
+enum CameraError: Error {
+    case permissionDenied
+    case captureFailed
+    case invalidImage
+}
+```
+
+### User-Facing Messages
+- Never show raw error messages to users
+- Map technical errors to friendly messages
+- Provide actionable next steps
+- Log technical details for debugging
+
+### Error Display
+- Use alerts for critical errors
+- Use inline error messages for validation
+- Show retry option for network errors
+- Dismiss automatically for non-critical errors
+
+## Code Style
+
+### Swift Conventions
+- Use `let` by default, `var` only when needed
+- Prefer `guard` for early returns
+- Use trailing closures where appropriate
+- Use `async/await` instead of completion handlers
+- Mark classes `final` unless subclassing needed
+
+### Naming
+- Use descriptive names: `capturedImage` not `img`
+- Use verb phrases for functions: `searchProducts()`, `capturePhoto()`
+- Use noun phrases for properties: `productList`, `creditCount`
+- Boolean properties: `isLoading`, `hasCredits`, `canSearch`
+
+### Comments
+- Add comments explaining "why", not "what"
+- Document complex algorithms or business logic
+- Include parameter descriptions for public APIs
+- Keep comments up-to-date with code changes
+
+### Formatting
+- Use 4 spaces for indentation (Swift default)
+- Keep lines under 120 characters
+- Break long function signatures across multiple lines
+- Align parameters vertically when helpful
+
+## Security
+
+### API Keys
+- Never commit API keys to git
+- Use environment variables or secure storage
+- Use Supabase anon key for client-side requests
+- Keep service role keys server-side only
+
+### User Data
+- Validate all user inputs
+- Sanitize image data before upload
+- Use HTTPS for all API calls
+- Implement rate limiting on backend
+
+### Authentication
+- Use Apple DeviceCheck for device verification
+- Support Apple Sign In for account linking
+- Store tokens securely in Keychain
+- Implement token refresh logic
+
+## Performance Optimization
+
+### Image Handling
+- Compress images: 0.8 JPEG quality, max 2048x2048
+- Process compression on background queue
+- Cache processed images locally
+- Clear cache after 7 days
+
+### Network
+- Implement request timeout (10 seconds)
+- Show loading indicators for all async operations
+- Cache API responses when appropriate
+- Use pagination for large result sets
+
+### UI Performance
+- Use `LazyVStack`/`LazyHStack` for long lists
+- Avoid heavy computations in `body` property
+- Use `@State` for local UI state only
+- Profile with Instruments before optimizing
+
+## Documentation
+
+### Code Comments
+- Document public APIs and complex logic
+- Explain business rules and constraints
+- Include examples for utility functions
+- Keep comments concise and clear
+
+### README Updates
+- Update setup instructions when dependencies change
+- Document environment variables needed
+- Include troubleshooting section
+- Keep architecture diagrams current
+
+## Git Workflow
+
+### Commit Messages
+- Use descriptive commit messages
+- Reference issue numbers when applicable
+- Group related changes in single commit
+- Write in present tense: "Add camera view" not "Added camera view"
+
+### Branch Strategy
+- `main`: Production-ready code
+- `develop`: Integration branch
+- Feature branches: `feature/camera-integration`
+- Bug fixes: `fix/credit-calculation`
+
+## MVP Constraints
+
+### Current Scope
+- Single category: Sneaker only
+- Synchronous API calls (1-3 second response)
+- 10 free credits for new users
+- Simple history (no advanced filtering)
+- Basic error handling
+
+### Out of Scope (Post-MVP)
+- Multiple categories
+- Advanced search filters
+- Social features
+- Push notifications
+- Analytics dashboard
+
+## Common Patterns
+
+### View Model Pattern
+```swift
+@MainActor
+class SearchViewModel: ObservableObject {
+    @Published var isLoading = false
+    @Published var results: [Product] = []
+    @Published var error: APIError?
+    
+    func search(image: UIImage) async {
+        isLoading = true
+        defer { isLoading = false }
+        
+        do {
+            let response = try await APIService.shared.searchProduct(image: image, category: "sneaker")
+            results = response.results
+        } catch {
+            self.error = error as? APIError
+        }
+    }
+}
+```
+
+### Service Pattern
+```swift
+class APIService {
+    static let shared = APIService()
+    private init() {}
+    
+    func searchProduct(image: UIImage, category: String) async throws -> SearchResponse {
+        // Implementation
+    }
+}
+```
+
+## Final Notes
+
+- Always test on real device for camera features
+- Use Xcode previews for rapid UI iteration
+- Profile performance before optimizing
+- Keep user experience smooth and responsive
+- Follow Apple Human Interface Guidelines
+- Prioritize accessibility (VoiceOver, Dynamic Type)
+- Test error scenarios thoroughly
+- Document architectural decisions
+
